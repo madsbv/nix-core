@@ -45,12 +45,24 @@ _: {
       # (mu4e/vterm/pdf-tools/treesit grammars). Doom's straight prefers
       # built-in packages where requested (e.g. `(package! pdf-tools :built-in
       # 'prefer)`), mirroring the old `programs.emacs.extraPackages` wiring.
+      # The KCL grammar (same pin as kcl-lang/emacs-kcl-mode's flake) is built
+      # here because nixpkgs does not ship it; kcl-ts-mode loads it from treesit.
+      kclGrammar = pkgs.tree-sitter.buildGrammar {
+        language = "kcl";
+        version = "unstable-2026-05-22";
+        src = pkgs.fetchFromGitHub {
+          owner = "kcl-lang";
+          repo = "tree-sitter-kcl";
+          rev = "b0b2eb38009e04035a6e266c7e11e541f3caab7c";
+          hash = "sha256-Aeu1j77GdsNpo9PU+FcqN3ttT0eLaDKY4n8buftMiDc=";
+        };
+      };
       emacs = emacsPkg.pkgs.withPackages (epkgs: [
         epkgs.mu4e
         epkgs.vterm
         epkgs.multi-vterm
         epkgs.pdf-tools
-        epkgs.treesit-grammars.with-all-grammars
+        (epkgs.treesit-grammars.with-grammars (grammars: builtins.attrValues grammars ++ [ kclGrammar ]))
       ]);
     in
     {
@@ -71,6 +83,8 @@ _: {
         pkgs.html-tidy # tidy (:lang web)
         pkgs.python3Packages.grip # grip (:lang markdown +grip)
         pkgs.python3Packages.cython # cython (:lang python +cython)
+        pkgs.sops # config/sops.el transparent *.enc.yaml editing
+        pkgs.jost # workspace tab bar font (config/ui.el)
         (pkgs.aspellWithDicts (
           dicts: with dicts; [
             en

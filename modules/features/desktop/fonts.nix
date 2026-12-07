@@ -12,6 +12,7 @@ _: {
             jetbrains-mono
             font-awesome
             hack-font
+            jost
             meslo-lgs-nf
             noto-fonts
             noto-fonts-color-emoji
