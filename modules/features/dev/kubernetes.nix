@@ -6,6 +6,7 @@ _: {
         packages = with pkgs; [
           kubectl
           kubernetes-helm
+          helm-ls # yaml-ls for chart templates (config/lang-dev.el)
           kubectx
           kustomize
           sops
