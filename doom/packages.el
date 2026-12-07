@@ -10,6 +10,11 @@
 (package! evil-matchit)
 (package! org-gtd)
 (package! powershell)
+(package! separedit)
+(package! outline-indent)
+(package! go-template-mode)
+(package! kcl-mode
+  :recipe (:host github :repo "madsbv/emacs-kcl-mode"))
 
 ;; --- Leaf overlay -----------------------------------------------------------
 
