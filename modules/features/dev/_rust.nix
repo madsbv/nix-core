@@ -203,6 +203,7 @@ _: {
                 pkgs.cargo-diet
                 pkgs.cargo-msrv
                 pkgs.cargo-nextest
+                pkgs.cargo-insta
                 pkgs.cargo-watch
               ]
               ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
