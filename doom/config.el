@@ -30,6 +30,7 @@
 (load! "config/tools")
 (load! "config/lang-org")
 (load! "config/lang-dev")
+(load! "config/sops")
 
 ;; --- Leaf overlay -----------------------------------------------------------
 
