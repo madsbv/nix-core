@@ -144,7 +144,7 @@ _: {
             };
             target.x86_64-unknown-linux-gnu.rustflags = rustflags ++ [
               "-C"
-              "link-arg=-fuse-ld=${pkgs.mold}/bin/ld.mold"
+              "link-arg=-fuse-ld=mold"
             ];
             resolver.feature-unification = "workspace";
             unstable = {
@@ -205,6 +205,7 @@ _: {
                 pkgs.cargo-nextest
                 pkgs.cargo-insta
                 pkgs.cargo-watch
+                pkgs.mold
               ]
               ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
                 # 251122: Version 0.45 failing to build on Darwin.
