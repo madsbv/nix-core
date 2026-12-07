@@ -13,8 +13,11 @@ _: {
       emacsBase = pkgs.emacs.override { withImageMagick = true; };
 
       # On Darwin, apply the homebrew-emacs-plus patches the old config used:
-      # `fix-window-role` (yabai window management), `round-undecorated-frame`,
-      # and `system-appearance` (OS light/dark mode). Linux needs no patches.
+      # `round-undecorated-frame` and `system-appearance` (OS light/dark mode).
+      # `fix-window-role` (yabai window management) is dropped: it was merged
+      # upstream and Emacs 31's src/nsterm.m already returns
+      # NSAccessibilityWindowRole, so the patch now fails as "reversed (or
+      # previously applied)". Linux needs no patches.
       emacsPkg =
         if pkgs.stdenv.hostPlatform.isDarwin then
           emacsBase.overrideAttrs (old: {
@@ -22,19 +25,17 @@ _: {
             # which includes the round-undecorated-frame geometry fix) so
             # upstream master edits cannot silently invalidate the fetchpatch
             # hashes. fetchpatch hashes normalized patch output, not raw bytes,
-            # and can still shift across nixpkgs revisions.
+            # and can still shift across nixpkgs revisions. The emacs-31 patch
+            # variants are the ones that apply to Emacs 31; the emacs-30 ones
+            # fail with rejected hunks.
             patches = (old.patches or [ ]) ++ [
               (pkgs.fetchpatch {
-                url = "https://raw.githubusercontent.com/d12frosted/homebrew-emacs-plus/b7f47101868eeda09ec75251eabb0cce7446abb2/patches/emacs-28/fix-window-role.patch";
-                sha256 = "+z/KfsBm1lvZTZNiMbxzXQGRTjkCFO4QPlEK35upjsE=";
+                url = "https://raw.githubusercontent.com/d12frosted/homebrew-emacs-plus/b7f47101868eeda09ec75251eabb0cce7446abb2/patches/emacs-31/round-undecorated-frame.patch";
+                sha256 = "KCMEvJzN1OkwFYoMLpZghvdeoO1Ckcxk3Mo19YAf850=";
               })
               (pkgs.fetchpatch {
-                url = "https://raw.githubusercontent.com/d12frosted/homebrew-emacs-plus/b7f47101868eeda09ec75251eabb0cce7446abb2/patches/emacs-30/round-undecorated-frame.patch";
-                sha256 = "fesZ0H3LO6T2AiRV8ASozKxZBpvVzwLEcLDy6rctR6c=";
-              })
-              (pkgs.fetchpatch {
-                url = "https://raw.githubusercontent.com/d12frosted/homebrew-emacs-plus/b7f47101868eeda09ec75251eabb0cce7446abb2/patches/emacs-30/system-appearance.patch";
-                sha256 = "3QLq91AQ6E921/W9nfDjdOUWR8YVsqBAT/W9c1woqAw=";
+                url = "https://raw.githubusercontent.com/d12frosted/homebrew-emacs-plus/b7f47101868eeda09ec75251eabb0cce7446abb2/patches/emacs-31/system-appearance.patch";
+                sha256 = "4+2U+4+2tpuaThNJfZOjy1JPnneGcsoge9r+WpgNDko=";
               })
             ];
           })
