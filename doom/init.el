@@ -33,7 +33,7 @@
        (popup +defaults)            ; tame sudden yet inevitable temporary windows
        (treemacs +lsp)              ; a project drawer, like neotree but cooler
        unicode                      ; extended unicode support for various languages
-       (vc-gutter +pretty)          ; vcs diff in the fringe
+       (vc-gutter +pretty +diff-hl) ; vcs diff in the fringe
        window-select                ; visually switch windows
        workspaces                   ; tab emulation, persistence & separate workspaces
        zen                          ; distraction-free coding or writing
@@ -42,13 +42,13 @@
        (evil +everywhere)           ; come to the dark side, we have cookies
        file-templates               ; auto-snippets for empty files
        fold                         ; (nigh) universal code folding
-       (format +onsave)             ; automated prettiness
+       (format +onsave +lsp)        ; automated prettiness
        multiple-cursors             ; editing in many places at once
        snippets                     ; my elves. They type so I don't have to
        word-wrap                    ; soft wrapping with language-aware indent
 
        :emacs
-       (dired +icons)               ; making dired pretty
+       (dired +icons +dirvish)      ; making dired pretty
        electric                     ; smarter, keyword-based electric-indent
        (ibuffer +icons)             ; interactive buffer management
        (undo +tree)                 ; persistent, smarter undo
@@ -58,15 +58,16 @@
        vterm                        ; the best terminal emulation in Emacs
 
        :checkers
-       (syntax +flymake)            ; tasing you for every semicolon you forget
+       (syntax +flymake +icons)     ; tasing you for every semicolon you forget
        (spell +aspell +everywhere)  ; tasing you for misspelling mispelling
        grammar                      ; tasing grammar mistake every you make
 
        :tools
        direnv
+       (docker +lsp +tree-sitter)   ; manage containers from Emacs
        editorconfig                 ; let someone else argue about tabs vs spaces
        (eval +overlay)              ; run code, run (also, repls)
-       (lookup +dictionary +docsets) ; navigate your code and its documentation
+       (lookup +dictionary +docsets +offline) ; navigate your code and its documentation
        (lsp +peek)                  ; M-x vscode
        (magit +forge)               ; a git porcelain for Emacs
        make                         ; run make tasks from Emacs
