@@ -62,7 +62,17 @@ _: {
         epkgs.vterm
         epkgs.multi-vterm
         epkgs.pdf-tools
-        (epkgs.treesit-grammars.with-grammars (grammars: builtins.attrValues grammars ++ [ kclGrammar ]))
+        (epkgs.treesit-grammars.with-grammars (
+          grammars:
+          # nixpkgs' `tree-sitter-kcl` is KittyCAD's CAD DSL grammar (v0.0.2), not
+          # kcl-lang's, so it is excluded: Kusion uses kcl-lang KCL, and two `kcl`
+          # .so files would collide in one treesit path. To use KittyCAD's grammar
+          # instead of or beside this one, build it with `language = "kittycad-kcl"`
+          # and rename its parser symbol in `postPatch`
+          # (`sed -i 's/tree_sitter_kcl/tree_sitter_kittycad_kcl/g' src/parser.c`),
+          # then add it to the list here and point the mode at that language.
+          builtins.attrValues (removeAttrs grammars [ "tree-sitter-kcl" ]) ++ [ kclGrammar ]
+        ))
       ]);
     in
     {
