@@ -1,5 +1,4 @@
 {
-  config,
   lib,
   ...
 }:
@@ -25,10 +24,5 @@
       '';
     };
 
-    services.zfs = lib.mkIf config.boot.zfs.enabled {
-      autoSnapshot.enable = true;
-      autoSnapshot.monthly = 3;
-      autoScrub.enable = true;
-    };
   };
 }

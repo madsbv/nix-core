@@ -15,6 +15,9 @@
       "openssh"
       "persistence"
       "system-programs"
+      # ZFS wiring (mine.zfs) — autoSnapshot/autoScrub defaults plus
+      # declarative dataset/volume management; inert on hosts without ZFS.
+      "zfs"
     ];
     homeManager = [ ];
     darwin = [ ];
