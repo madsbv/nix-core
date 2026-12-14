@@ -175,16 +175,15 @@ _: {
             mode = declared.mount.mode or "0755";
             neededForBoot = declared.mount.neededForBoot or false;
           };
-          # `mount.enable` is `null` for imports (the field is absent), where
-          # the mountpoint comes from the disko declaration itself. For user
-          # declarations the module owns the `mountpoint` property.
+          # systemd owns all mounting (via `fileSystems` mount units), so the
+          # `mountpoint` property is pinned to `none` for user datasets: zfs
+          # never mounts them, `zfs mount -a` cannot race the mount units,
+          # and `zfs set mountpoint` on existing datasets is never needed.
+          # Imports (mount.enable absent) pass their disko properties
+          # through untouched — mountpoint stays `none`/inherited there too,
+          # because disko already generated the `fileSystems` entries.
           mountpointProperty =
-            if (declared.mount.enable or null) == false then
-              { mountpoint = "none"; }
-            else if (declared.mount.enable or null) == true then
-              { mountpoint = mount.path; }
-            else
-              { };
+            if (declared.mount.enable or null) == null then { } else { mountpoint = "none"; };
           # Snapshot property: only injected when explicitly requested. Left
           # untouched by default so imported disko declarations keep their
           # own `com.sun:auto-snapshot` semantics.
@@ -214,8 +213,13 @@ _: {
             enable = declared.autoSnapshot.enable or null;
           };
           # Properties applied on an existing dataset/volume. Create-only
-          # properties are applied at creation and then left alone.
-          settableProperties = lib.filterAttrs (n: _: !(lib.elem n createOnlyProperties)) properties;
+          # properties are applied at creation and then left alone, and
+          # `mountpoint` is never converged: systemd owns mounting, and
+          # setting the property on existing datasets would make
+          # `zfs mount -a` race the mount units (nixpkgs#212762).
+          settableProperties = lib.filterAttrs (
+            n: _: !(lib.elem n (createOnlyProperties ++ [ "mountpoint" ]))
+          ) properties;
         };
 
       # Service name for a dataset/volume, escaped per systemd unit rules.
@@ -224,8 +228,10 @@ _: {
       # The create/apply script for one dataset or volume. Creation
       # properties are passed to `zfs create -o`; on existing datasets the
       # settable properties are re-applied with `zfs set` (idempotent
-      # convergence). The freshly created dataset is unmounted so that the
-      # systemd mount unit (not zfs) owns the mount.
+      # convergence). The dataset is created with `mountpoint=none`, so zfs
+      # never mounts it and the systemd mount unit (not zfs) owns the
+      # mount; the `zfs unmount` below is only a safety net for imports
+      # whose disko properties carry a native mountpoint.
       applyScript =
         normalized:
         let
@@ -241,11 +247,22 @@ _: {
           createArgs = lib.concatStringsSep " " (
             lib.mapAttrsToList (n: v: "-o ${n}=${lib.escapeShellArg (toString v)}") properties
           );
-          setCommands = lib.concatStrings (
-            lib.mapAttrsToList (
-              n: v: "${zfs} set ${n}=${lib.escapeShellArg (toString v)} ${lib.escapeShellArg fullName}\n"
-            ) settableProperties
-          );
+          setCommands =
+            let
+              commands = lib.concatStrings (
+                lib.mapAttrsToList (
+                  n: v: "${zfs} set ${n}=${lib.escapeShellArg (toString v)} ${lib.escapeShellArg fullName}\n"
+                ) settableProperties
+              );
+            in
+            # An empty `else` branch is a bash syntax error; emit an explicit
+            # no-op when every declared property is create-only or absent.
+            if settableProperties == { } then
+              ''
+                echo "${fullName} already exists; nothing to converge"
+              ''
+            else
+              commands;
           createCommand =
             if isVolume then
               if size == null then
@@ -325,14 +342,11 @@ _: {
               datasetName: dataset:
               let
                 fullName = "${pool.name}/${datasetName}";
-                # disko declares `mountpoint` as a separate field on
-                # `zfs_fs`, not inside `options`; fold it into the properties
-                # so the pool keeps converging on it too.
-                properties =
-                  (dataset.options or { })
-                  // lib.optionalAttrs (dataset.mountpoint or null != null) {
-                    inherit (dataset) mountpoint;
-                  };
+                # `mountpoint` is deliberately NOT folded in from disko's
+                # separate `mountpoint` field: mounting is owned by systemd
+                # (disko's generated `fileSystems` entries), so converging
+                # the property would only feed the zfs-mount race.
+                properties = dataset.options or { };
               in
               if dataset.type == "zfs_volume" then
                 normalize fullName {
