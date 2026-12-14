@@ -283,6 +283,14 @@ _: {
           } ${normalized.fullName} exists with declared properties";
           unitConfig.DefaultDependencies = false;
           requiredBy = [ "local-fs-pre.target" ];
+          # `wantedBy` makes the unit explicitly enabled, which is what makes
+          # switch-to-configuration start (new datasets) or restart (changed
+          # properties) it on `nixos-rebuild switch` — an already-active
+          # target's `Requires=` does not pull in units after that target has
+          # been reached. At boot the `Requires=` from `local-fs-pre.target`
+          # still starts the unit early; the multi-user want is a no-op for
+          # an already-active oneshot (`RemainAfterExit`).
+          wantedBy = [ "multi-user.target" ];
           before = [
             "local-fs-pre.target"
             "zfs-mount.service"
