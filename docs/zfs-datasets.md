@@ -1,0 +1,189 @@
+# ZFS datasets & impermanence — architectural pattern
+
+This document defines how ZFS datasets and the impermanence module integrate
+across the fleet. The concrete per-host inventory lives in each leaf's
+`docs/zfs-datasets.md` (see `personal/docs/zfs-datasets.md`); this file is the
+pattern those inventories follow. The implementation is
+`modules/features/system/zfs.nix` (`mine.zfs.*`) plus
+`modules/nixos/persistence.nix`.
+
+## The mirror rule
+
+All impermanence-backed datasets live under the pool's `persist` subtree,
+mounted under `/persist`, with **the filesystem path mirroring the ZFS dataset
+name**:
+
+```
+dataset      znix/persist/<X>          (pool `znix` on every host)
+mountpoint   /persist/<X>
+impermanence environment.persistence."/persist/<X>"
+```
+
+A bind for target path `P` declared in the persistence root `/persist/<X>`
+sources from `/persist/<X>/P`. Example: user `mvilladsen`'s Steam data lives in
+dataset `znix/persist/users/mvilladsen/apps/steam`, mounted at
+`/persist/users/mvilladsen/apps/steam`; the persistence block for that root
+binds `/home/mvilladsen/.local/share/Steam` from
+`/persist/users/mvilladsen/apps/steam/home/mvilladsen/.local/share/Steam`. The
+on-disk layout under a dataset always mirrors the root-filesystem layout of
+what it backs.
+
+The schema is **owner-first**, decoupled from mountpoints:
+
+```
+<pool>/
+├── nix                              # nix store — direct mount at /nix
+└── persist/                         # container: everything impermanence-backed
+    ├── monolith/                    # blanket for state without its own dataset
+    │   └── home/                    # blanket home content (shrinks as users
+    │                                #   and apps carve out their own data)
+    ├── users/                       # container: per-user hierarchies
+    │   └── <user>/
+    │       ├── monolith/            # per-user blanket (backs the home dir)
+    │       └── apps/<app>/          # per-user app datasets (steam, dropbox, …)
+    └── apps/<app>/                  # system-service app datasets (jellyfin, vm, …)
+```
+
+Rules:
+
+- **Containers are implicit.** Parent datasets are created by the module's
+  `zfs create -p` and inherit `mountpoint=none` from the pool root. Do not
+  declare them; there is nothing to configure on them.
+- **`monolith` datasets are the fallback**, not the goal: anything that is a
+  real policy unit (per-app tuning, rollback granularity, replication scope)
+  gets its own dataset and persistence root. Everything else stays in the
+  blanket.
+- **Other dataset "types" beyond `monolith` and `apps` are expected** — the
+  subtree is open-ended; the mirror rule is the only invariant.
+- The `nix` store sits outside `persist/`: it is mounted directly, not
+  impermanence-bound, and is reproducible from the flake (no snapshots, no
+  replication).
+
+## Mounting convention
+
+- Every dataset is created with `mountpoint=none` and is mounted by systemd
+  `fileSystems` mount units. zfs never mounts anything (`zfs mount -a` cannot
+  race the mount units), and the `mountpoint` property is **never converged
+  after creation** — it is applied only at `zfs create` time. Changing where a
+  dataset mounts means changing the `fileSystems` entry, not the property.
+- Dataset creation/apply units (`zfs-dataset-*`) run oneshot before
+  `local-fs-pre.target` and are `wantedBy multi-user.target`, so newly
+  declared datasets are created at `nixos-rebuild switch` time, not just boot.
+- Mountpoint changes to existing datasets land via `nixos-rebuild boot` +
+  **reboot**, never `switch`: switch-to-configuration would unmount the live
+  tree from under running services.
+
+## Impermanence integration
+
+Impermanence supports any number of independent persistence roots
+(`environment.persistence."<path>"`). We use exactly two kinds:
+
+1. **Monolithic roots** — one root per blanket dataset. Today:
+   `environment.persistence."/persist/monolith"` for system state, and one
+   per-user root `"/persist/users/<user>/monolith"` backing `/home/<user>`.
+2. **Per-app roots** — one root per app dataset:
+   `environment.persistence."/persist/apps/<app>"` listing the FHS paths the
+   app writes (e.g. `/var/lib/jellyfin` and `/var/lib/media` for the
+   `znix/apps/jellyfin` dataset).
+
+Nesting works without any coordination. Impermanence generates bare bind
+mounts (`type=none, options=bind, before=local-fs.target,
+DefaultDependencies=false`) with no explicit dependencies, and systemd fills
+in the graph implicitly (`systemd.mount(5)`, *Implicit Dependencies*):
+
+> If a mount unit is beneath another mount unit in the file system hierarchy,
+> both a requirement dependency and an ordering dependency between both units
+> are created automatically.
+
+This applies to **both** the target (`Where=`) and the source (`What=`) path
+of every mount unit. Consequences, all free of charge:
+
+- A bind's source under a dataset mount gets `Requires+After` that dataset's
+  mount unit (backing ordered before bind).
+- A bind whose target is a subdirectory of another bind (e.g.
+  `/var/lib/jellyfin` over the `/var/lib` bind) gets `Requires+After` the
+  parent bind — it layers on top deterministically.
+- Failure isolation follows the same graph: if an app dataset fails to mount,
+  only its binds fail; the monolithic roots still boot.
+
+These implicit dependencies survive `DefaultDependencies=no`.
+
+### The stale-shadow trap (operational rule)
+
+When a per-app root takes over paths previously persisted in a monolithic
+dataset, the old copies remain on the monolith's disk. While a per-app bind is
+mounted it shadows them, but if the bind ever fails, the service silently sees
+the **stale pre-migration data**. Therefore: after migrating data into a new
+dataset and switching, **purge the old copies from the monolith — via the
+backing path (`/persist/<monolith>/…`), never via the shadowed bind target**,
+or you delete the new dataset's content through the bind.
+
+## Recipes
+
+Monolith dataset (structural, in the leaf's disko config when
+install-critical, otherwise in `mine.zfs.datasets`):
+
+```nix
+mine.zfs.datasets."persist/users/mvilladsen/monolith" = {
+  mount.path = "/persist/users/mvilladsen/monolith";
+  autoSnapshot.enable = true;      # sanoid policy once sanoid lands
+};
+environment.persistence."/persist/users/mvilladsen/monolith".directories = [
+  { directory = "/home/mvilladsen"; user = "mvilladsen"; group = "users"; mode = "0700"; }
+];
+```
+
+Per-app root (system service):
+
+```nix
+mine.zfs.datasets."persist/apps/jellyfin" = {
+  properties.recordsize = "1M";    # media
+  mount.path = "/persist/apps/jellyfin";
+  autoSnapshot.enable = true;
+  sanoid.useTemplate = [ "standard" ];
+};
+environment.persistence."/persist/apps/jellyfin".directories = [
+  { directory = "/var/lib/jellyfin"; user = "jellyfin"; group = "jellyfin"; }
+  { directory = "/var/lib/media"; user = "jellyfin"; group = "jellyfin"; }
+];
+```
+
+Per-user app carve-out (mounts outside the home bind, bound into it):
+
+```nix
+mine.zfs.datasets."persist/users/mvilladsen/apps/steam" = {
+  properties.recordsize = "1M";
+  mount.path = "/persist/users/mvilladsen/apps/steam";
+  autoSnapshot.enable = false;     # disposable
+};
+environment.persistence."/persist/users/mvilladsen/apps/steam".directories = [
+  { directory = "/home/mvilladsen/.local/share/Steam";
+    user = "mvilladsen"; group = "users"; }
+];
+```
+
+## Data movement conventions
+
+- **Copy through snapshots, with reflinks.** Take a `zfs snapshot`, copy from
+  the snapshot view (`<mount>/.zfs/snapshot/<name>/…`) with
+  `cp -a --reflink=auto`. ZFS block cloning (pool feature `block_cloning`,
+  OpenZFS ≥ 2.2) makes same-pool dataset-to-dataset copies near-instant;
+  the snapshot view is the ideal clone source (read-only, consistent, no
+  session churn). Verify `zpool get block_cloning <pool>` first; fall back to
+  `rsync -a` if cloning is unavailable.
+- **Switch, then reboot.** Snapshot drift between copy and cutover is bounded
+  by rebooting right after the switchover.
+- **Purge stale copies via backing paths** (see the stale-shadow trap).
+- **Snapshot-before-rename**: `zfs rename` on systemd-mounted,
+  `mountpoint=none` datasets is reversible, but probe the behavior on a
+  scratch dataset before renaming load-bearing ones.
+
+## Snapshot & replication (planned)
+
+Sanoid/syncoid replace the zfs-auto-snapshot script: shared retention
+templates defined in core (identical on every host), timers run with
+`TZ=UTC` so snapshot names are comparable across machines. Replication is
+pull-based from the backup server with syncoid, one job per replicated
+dataset, landing at `bak/<host>/<rest-of-schema>` — possible because the
+schema after `znix/` is identical on every host by construction. See
+`personal/docs/zfs-datasets.md` for the current migration state.
