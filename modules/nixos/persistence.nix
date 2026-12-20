@@ -13,8 +13,11 @@
       persistence."/nix/persist" = {
         hideMounts = true;
         directories = [
+          # Persist the canonical nixos config file location
           "/etc/nixos"
+          # Persist ssh host keys
           "/etc/ssh"
+          # Persist ad-hoc NetworkManager config
           "/etc/NetworkManager/system-connections"
           "/var/lib/nixos"
           "/var/log"
@@ -23,6 +26,7 @@
           "/root"
         ]
         ++ lib.mapAttrsToList (_name: u: {
+          # Persist user home directories
           directory = "/home/${u.username}";
           user = u.username;
           group = "users";
