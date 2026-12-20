@@ -73,6 +73,26 @@ Rules:
   **reboot**, never `switch`: switch-to-configuration would unmount the live
   tree from under running services.
 
+### `neededForBoot` datasets
+
+Impermanence requires the backing filesystem of **every** persistence root to
+be `neededForBoot` (unconditional assertion in the module). That has two
+consequences the wave-2 migration learned the hard way:
+
+- **neededForBoot datasets must be declared in disko.** `neededForBoot` moves
+  the mount out of stage 2 into the initrd (`x-initrd.mount`), and the initrd
+  mounts it *before any stage-2 creation unit can run*. A dataset that only
+  exists because a `zfs-dataset-*` service would create it makes the first
+  boot fail in the initrd. Install-time creation (disko) is the guarantee;
+  the module warns when a `neededForBoot` dataset is missing from the disko
+  configuration.
+- **neededForBoot mounts carry no stage-2 ordering options.** The module's
+  `x-systemd.requires/after=zfs-dataset-*` options are stage-2-only ordering;
+  `fstab-generator` applies them to the initrd unit too, where the referenced
+  service does not exist — breaking (or disabling) the initrd mount. The
+  module omits them for `neededForBoot` datasets; disko-declared datasets
+  never had them.
+
 ## Impermanence integration
 
 Impermanence supports any number of independent persistence roots
