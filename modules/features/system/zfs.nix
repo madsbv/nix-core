@@ -90,42 +90,6 @@ _: {
           default = false;
           description = "Whether sanoid snapshots this dataset recursively.";
         };
-
-        binds = lib.mkOption {
-          type = lib.types.attrsOf (
-            lib.types.submodule {
-              options = {
-                user = lib.mkOption {
-                  type = lib.types.nullOr lib.types.str;
-                  default = null;
-                  description = "Owner of the bound directories (source and target).";
-                };
-                group = lib.mkOption {
-                  type = lib.types.nullOr lib.types.str;
-                  default = null;
-                  description = "Group of the bound directories (source and target).";
-                };
-                mode = lib.mkOption {
-                  type = lib.types.str;
-                  default = "0755";
-                  description = "Mode of the bound directories (source and target).";
-                };
-              };
-            }
-          );
-          default = { };
-          description = ''
-            Impermanence-style binds backed by this dataset: each key is the
-            target path in the live filesystem, sourced from
-            `<dataset mountpoint>/<target path>` (the mirror rule). Binds
-            are stage-2 only — ordered after the dataset's create/apply unit
-            and its mount via `x-systemd` — so datasets carrying binds are
-            created lazily at `nixos-rebuild switch`/boot time and must not
-            be `neededForBoot` (they cannot back impermanence persistence
-            roots, which need initrd mounts; use an impermanence persistence
-            root for those instead).
-          '';
-        };
       };
 
       datasetSubmodule = {
