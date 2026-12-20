@@ -118,6 +118,16 @@ dataset and switching, **purge the old copies from the monolith — via the
 backing path (`/persist/<monolith>/…`), never via the shadowed bind target**,
 or you delete the new dataset's content through the bind.
 
+### Persistence roots are never hardcoded
+
+A feature declaring its own `environment.persistence.<path>` must derive
+`<path>` from the dataset it backs, per the mirror rule — never spell out a
+mountpoint that another module (or a dataset rename) owns. The restic feature
+hardcoded `/nix/persist`; after the wave-1 rename its cache bind silently
+re-sourced from an empty directory on the `znix/nix` dataset. Rename audits
+are therefore a grep for persistence roots and hardcoded persist paths across
+all repos, and a rename is not done until the grep comes back clean.
+
 ## Recipes
 
 Monolith dataset (structural, in the leaf's disko config when
