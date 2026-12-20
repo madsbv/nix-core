@@ -90,6 +90,42 @@ _: {
           default = false;
           description = "Whether sanoid snapshots this dataset recursively.";
         };
+
+        binds = lib.mkOption {
+          type = lib.types.attrsOf (
+            lib.types.submodule {
+              options = {
+                user = lib.mkOption {
+                  type = lib.types.nullOr lib.types.str;
+                  default = null;
+                  description = "Owner of the bound directories (source and target).";
+                };
+                group = lib.mkOption {
+                  type = lib.types.nullOr lib.types.str;
+                  default = null;
+                  description = "Group of the bound directories (source and target).";
+                };
+                mode = lib.mkOption {
+                  type = lib.types.str;
+                  default = "0755";
+                  description = "Mode of the bound directories (source and target).";
+                };
+              };
+            }
+          );
+          default = { };
+          description = ''
+            Impermanence-style binds backed by this dataset: each key is the
+            target path in the live filesystem, sourced from
+            `<dataset mountpoint>/<target path>` (the mirror rule). Binds
+            are stage-2 only — ordered after the dataset's create/apply unit
+            and its mount via `x-systemd` — so datasets carrying binds are
+            created lazily at `nixos-rebuild switch`/boot time and must not
+            be `neededForBoot` (they cannot back impermanence persistence
+            roots, which need initrd mounts; use an impermanence persistence
+            root for those instead).
+          '';
+        };
       };
 
       datasetSubmodule = {
@@ -132,6 +168,42 @@ _: {
               default = false;
               description = "Whether the mount is needed during stage 2 boot.";
             };
+          };
+
+          binds = lib.mkOption {
+            type = lib.types.attrsOf (
+              lib.types.submodule {
+                options = {
+                  user = lib.mkOption {
+                    type = lib.types.nullOr lib.types.str;
+                    default = null;
+                    description = "Owner of the bound directories (source and target).";
+                  };
+                  group = lib.mkOption {
+                    type = lib.types.nullOr lib.types.str;
+                    default = null;
+                    description = "Group of the bound directories (source and target).";
+                  };
+                  mode = lib.mkOption {
+                    type = lib.types.str;
+                    default = "0755";
+                    description = "Mode of the bound directories (source and target).";
+                  };
+                };
+              }
+            );
+            default = { };
+            description = ''
+              Impermanence-style binds backed by this dataset: each key is
+              the target path in the live filesystem, sourced from
+              `<dataset mountpoint>/<target path>` (the mirror rule). Binds
+              are stage-2 only — ordered after the dataset's create/apply
+              unit and its mount via `x-systemd` — so datasets carrying
+              binds are created lazily at `nixos-rebuild switch`/boot time
+              and must not be `neededForBoot` (they cannot back
+              impermanence persistence roots, which need initrd mounts; use
+              an impermanence persistence root for those instead).
+            '';
           };
         }
         // sharedDatasetOptions;
@@ -209,6 +281,7 @@ _: {
             useTemplate = declared.sanoid.useTemplate or [ ];
             recursive = declared.sanoid.recursive or false;
           };
+          binds = declared.binds or { };
           autoSnapshot = {
             enable = declared.autoSnapshot.enable or null;
           };
@@ -412,6 +485,23 @@ _: {
         }) (lib.filter (property: lib.elem property ownedProperties) (lib.attrNames d.properties))
       ) rawUserDecls;
 
+      # Binds are stage-2 constructs: they need the dataset mounted in
+      # stage 2 (mount.enable) and cannot live on neededForBoot datasets,
+      # whose mounts are initrd-only.
+      bindChecks = lib.concatMap (
+        d:
+        lib.optionals (d.binds != { }) [
+          {
+            assertion = d.mount.enable;
+            message = "mine.zfs: dataset ${d.fullName} declares binds but has mount.enable = false — binds require the dataset to be mounted";
+          }
+          {
+            assertion = !d.mount.neededForBoot;
+            message = "mine.zfs: dataset ${d.fullName} declares binds but is neededForBoot — binds are stage-2 only; neededForBoot datasets are mounted by the initrd and cannot back binds";
+          }
+        ]
+      ) (lib.attrValues allDatasets);
+
       datasetNameChecks = map (d: {
         assertion = d.path != "";
         message = "mine.zfs: dataset name `${d.fullName}` must include the pool and at least one path component (e.g. \"${d.pool}/name\")";
@@ -583,6 +673,11 @@ _: {
         (lib.mkIf (allDatasets != { }) {
           systemd.services = lib.listToAttrs (map mkUnit (lib.attrValues allDatasets));
 
+          # Dataset mounts (one per mountable dataset) followed by
+          # impermanence-style binds (one per declared target, sourced from
+          # `<dataset mountpoint>/<target>` and ordered after the dataset's
+          # create/apply unit and its mount). Binds are stage-2 only —
+          # datasets carrying them are created lazily at switch/boot.
           fileSystems = lib.listToAttrs (
             map (
               d:
@@ -610,14 +705,43 @@ _: {
                 }
               )
             ) mountableDatasets
+            ++ lib.concatMap (
+              d:
+              lib.mapAttrsToList (
+                target: _b:
+                lib.nameValuePair target {
+                  device = "${d.mount.path}${target}";
+                  fsType = "none";
+                  options = [
+                    "bind"
+                    "x-systemd.requiresMountsFor=${d.mount.path}"
+                    "x-systemd.after=${unitName d.fullName}.service"
+                  ];
+                }
+              ) d.binds
+            ) (lib.filter (d: d.binds != { }) (lib.attrValues allDatasets))
           );
 
-          systemd.tmpfiles.rules = map (
-            d:
-            "d ${d.mount.path} ${d.mount.mode} ${if d.mount.owner == null then "-" else d.mount.owner} ${
-              if d.mount.group == null then "-" else d.mount.group
-            } - -"
-          ) mountableDatasets;
+          systemd.tmpfiles.rules =
+            map (
+              d:
+              "d ${d.mount.path} ${d.mount.mode} ${if d.mount.owner == null then "-" else d.mount.owner} ${
+                if d.mount.group == null then "-" else d.mount.group
+              } - -"
+            ) mountableDatasets
+            ++ lib.concatMap (
+              d:
+              lib.mapAttrsToList (target: b: [
+                # Source directory (on the dataset) and target directory,
+                # both permissioned like impermanence's create-directories.
+                "d ${d.mount.path}${target} ${b.mode} ${if b.user == null then "-" else b.user} ${
+                  if b.group == null then "-" else b.group
+                } - -"
+                "d ${target} ${b.mode} ${if b.user == null then "-" else b.user} ${
+                  if b.group == null then "-" else b.group
+                } - -"
+              ]) d.binds
+            ) (lib.filter (d: d.binds != { }) (lib.attrValues allDatasets));
 
           boot.zfs.extraPools = extraPools;
 
@@ -636,7 +760,7 @@ _: {
         })
 
         {
-          assertions = userPropertyChecks ++ datasetNameChecks;
+          assertions = userPropertyChecks ++ datasetNameChecks ++ bindChecks;
           warnings = snapshotSanoidWarnings ++ neededForBootWarnings;
         }
       ];
