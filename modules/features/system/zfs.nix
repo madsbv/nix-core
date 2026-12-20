@@ -417,6 +417,40 @@ _: {
         message = "mine.zfs: dataset name `${d.fullName}` must include the pool and at least one path component (e.g. \"${d.pool}/name\")";
       }) userDatasets;
 
+      # Names of datasets declared in the disko configuration (pool root
+      # included). Independent of `importDisko`: the install-time creation
+      # guarantee matters regardless of whether the module also converges
+      # the properties.
+      diskoDatasetNames =
+        if (config.disko or { }) ? devices then
+          builtins.foldl' (
+            acc: pool:
+            acc
+            // builtins.listToAttrs (
+              map (n: {
+                name = if n == "__root" then pool.name else "${pool.name}/${n}";
+                value = true;
+              }) (builtins.attrNames pool.datasets)
+            )
+          ) { } (lib.attrValues config.disko.devices.zpool)
+        else
+          { };
+
+      # `neededForBoot` datasets are mounted by the initrd, before any
+      # stage-2 creation unit can run, so they must be created at install
+      # time — i.e. declared in disko. A module-only declaration would make
+      # the first boot fail in the initrd.
+      neededForBootWarnings =
+        map
+          (d: ''
+            mine.zfs: dataset ${d.fullName} is neededForBoot (it backs an impermanence persistence root) but is not declared in the disko configuration; the initrd mounts neededForBoot datasets before any stage-2 creation unit can run, so the first boot would fail — declare it in disko instead
+          '')
+          (
+            lib.filter (d: d.mount.neededForBoot && !(diskoDatasetNames ? ${d.fullName})) (
+              lib.attrValues allDatasets
+            )
+          );
+
       snapshotSanoidWarnings =
         map
           (
@@ -556,11 +590,20 @@ _: {
                 {
                   device = d.fullName;
                   fsType = "zfs";
-                  options = [
-                    "x-systemd.requires=${unitName d.fullName}.service"
-                    "x-systemd.after=${unitName d.fullName}.service"
-                    "zfsutil"
-                  ];
+                  # Stage-2 create-before-mount ordering applies only to
+                  # datasets mounted in stage 2. `neededForBoot` datasets
+                  # are mounted by the initrd (`x-initrd.mount`) before any
+                  # stage-2 unit exists — the x-systemd options would
+                  # reference a non-existent unit there and break the
+                  # initrd mount. Such datasets must be created at install
+                  # time (declared in disko) instead; a warning below
+                  # enforces that pairing.
+                  options =
+                    lib.optionals (!d.mount.neededForBoot) [
+                      "x-systemd.requires=${unitName d.fullName}.service"
+                      "x-systemd.after=${unitName d.fullName}.service"
+                    ]
+                    ++ [ "zfsutil" ];
                 }
                 // lib.optionalAttrs d.mount.neededForBoot {
                   neededForBoot = true;
@@ -594,7 +637,7 @@ _: {
 
         {
           assertions = userPropertyChecks ++ datasetNameChecks;
-          warnings = snapshotSanoidWarnings;
+          warnings = snapshotSanoidWarnings ++ neededForBootWarnings;
         }
       ];
     };
