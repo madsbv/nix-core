@@ -161,6 +161,41 @@ dataset and switching, **purge the old copies from the monolith — via the
 backing path (`/persist/<monolith>/…`), never via the shadowed bind target**,
 or you delete the new dataset's content through the bind.
 
+#### Propagation shadows the backing path too
+
+Binds of dataset subpaths can share a Linux mount **propagation peer group**
+with the dataset's own mount (a bind may join the peer group of its source
+mount; visible as identical `shared:<n>` tags in `/proc/self/mountinfo`). This
+was observed live for the two-tier `/home` scheme: the impermanence bind
+`/home/mvilladsen` and the user-monolith dataset mount are both `shared:11`, so
+any mount created under `/home` propagates to the corresponding subpath under
+the dataset mount. Mounting the Steam bind at
+`/home/mvilladsen/.local/share/Steam` also mounts the Steam dataset, unbidden,
+at `/persist/users/mvilladsen/monolith/home/mvilladsen/.local/share/Steam`,
+with the identical fsroot. (Not every bind behaves this way on every boot —
+the `/var/lib` bind sat in its own peer group — so the rule is: *verify, never
+assume*.)
+
+Consequences:
+
+- The monolith backing path is shadowed **whenever the per-app bind is
+  mounted**; the shadow vanishes and reappears with it. Purging "via the
+  backing path" is impossible while the bind is up — an `rm -rf` through it
+  hits the app dataset's **live** content (this destroyed the freshly cloned
+  Dropbox tree during the wave-3 migration; the intact stale copy on the
+  monolith was the reflink restore source, so nothing was lost).
+- The shadow has no unit file (`systemctl cat` finds nothing): nothing in
+  `/etc/fstab` or any module creates it. `findmnt` / `/proc/self/mountinfo`
+  is the only source of truth for what is mounted where.
+
+Purge procedure (the "purge window"): stop the affected services, `systemctl
+stop` the per-app bind unit(s), **verify with `findmnt` that the backing path
+is a plain directory on the monolith dataset**, snapshot the monolith
+(`@pre-purge`), `rm -rf` the stale copies through the backing paths, remount
+the binds, restart the services, verify under load, then destroy the snapshot.
+The same window is the right place to purge other stale monolith copies (e.g.
+the old blanket dataset) — they need no unmount, only the findmnt check.
+
 ### Persistence roots are never hardcoded
 
 A feature declaring its own `environment.persistence.<path>` must derive
