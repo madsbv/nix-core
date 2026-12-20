@@ -4,6 +4,7 @@ _: {
       {
         config,
         lib,
+        pkgs,
         ...
       }:
       let
@@ -14,6 +15,12 @@ _: {
         config = lib.mkIf cfg.enable {
           systemd.services.nix-prefetch = {
             description = "Nix flake prefetch";
+            # The nix CLI lives in nix.package, not on the default systemd
+            # service PATH; git is needed for --commit-lock-file.
+            path = [
+              config.nix.package
+              pkgs.git
+            ];
             serviceConfig = {
               Type = "oneshot";
               User = "root";
