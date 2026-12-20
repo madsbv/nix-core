@@ -731,16 +731,23 @@ _: {
             ) mountableDatasets
             ++ lib.concatMap (
               d:
-              lib.mapAttrsToList (target: b: [
-                # Source directory (on the dataset) and target directory,
-                # both permissioned like impermanence's create-directories.
-                "d ${d.mount.path}${target} ${b.mode} ${if b.user == null then "-" else b.user} ${
-                  if b.group == null then "-" else b.group
-                } - -"
-                "d ${target} ${b.mode} ${if b.user == null then "-" else b.user} ${
-                  if b.group == null then "-" else b.group
-                } - -"
-              ]) d.binds
+              lib.concatMap (
+                bind:
+                let
+                  target = bind.name;
+                  b = bind.value;
+                in
+                [
+                  # Source directory (on the dataset) and target directory,
+                  # both permissioned like impermanence's create-directories.
+                  "d ${d.mount.path}${target} ${b.mode} ${if b.user == null then "-" else b.user} ${
+                    if b.group == null then "-" else b.group
+                  } - -"
+                  "d ${target} ${b.mode} ${if b.user == null then "-" else b.user} ${
+                    if b.group == null then "-" else b.group
+                  } - -"
+                ]
+              ) (lib.attrsToList d.binds)
             ) (lib.filter (d: d.binds != { }) (lib.attrValues allDatasets));
 
           boot.zfs.extraPools = extraPools;

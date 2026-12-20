@@ -73,11 +73,13 @@ Rules:
   **reboot**, never `switch`: switch-to-configuration would unmount the live
   tree from under running services.
 
-### `neededForBoot` datasets
+### `neededForBoot` datasets (impermanence persistence roots)
 
 Impermanence requires the backing filesystem of **every** persistence root to
-be `neededForBoot` (unconditional assertion in the module). That has two
-consequences the wave-2 migration learned the hard way:
+be `neededForBoot` (unconditional assertion in the module). Since
+`neededForBoot` moves a dataset's mount into the initrd, impermanence-backed
+(monolith) datasets have two extra rules the wave-2 migration learned the
+hard way:
 
 - **neededForBoot datasets must be declared in disko.** `neededForBoot` moves
   the mount out of stage 2 into the initrd (`x-initrd.mount`), and the initrd
@@ -93,18 +95,39 @@ consequences the wave-2 migration learned the hard way:
   module omits them for `neededForBoot` datasets; disko-declared datasets
   never had them.
 
+These rules apply **only to impermanence persistence roots** — monolith
+datasets, which are genuinely boot-adjacent (they back `/etc`, `/var`, user
+homes). Per-app datasets take a different path entirely:
+
+### Two-tier bind rule
+
+- **Monolith roots → impermanence.** `environment.persistence."<root>"` on a
+  `neededForBoot`, disko-declared dataset. Install-time creation, initrd
+  mounts. Use for anything the boot path may depend on and for blanket
+  state (`/persist/monolith`, `/persist/users/<user>/monolith`).
+- **Per-app roots → `mine.zfs` binds.** `binds."<target>"` on a
+  module-declared, lazily-created dataset — stage-2 only, ordered
+  create → mount → bind, no `neededForBoot`, no disko involvement. Use for
+  application and user-payload datasets (steam, dropbox, jellyfin, vm
+  images): they are policy units, not boot dependencies, and their natural
+  lifecycle is "declared in the feature, created at switch".
+
 ## Impermanence integration
 
 Impermanence supports any number of independent persistence roots
-(`environment.persistence."<path>"`). We use exactly two kinds:
+(`environment.persistence."<path>"`). Under the two-tier rule it is used
+exactly for monolith roots:
 
-1. **Monolithic roots** — one root per blanket dataset. Today:
-   `environment.persistence."/persist/monolith"` for system state, and one
-   per-user root `"/persist/users/<user>/monolith"` backing `/home/<user>`.
-2. **Per-app roots** — one root per app dataset:
-   `environment.persistence."/persist/apps/<app>"` listing the FHS paths the
-   app writes (e.g. `/var/lib/jellyfin` and `/var/lib/media` for the
-   `znix/apps/jellyfin` dataset).
+1. **System monolith** — `environment.persistence."/persist/monolith"` for
+   system state (`/etc`, `/var`, `/root`, …).
+2. **Per-user monolith** — `"/persist/users/<user>/monolith"` backing
+   `/home/<user>`.
+
+Per-app roots are **not** impermanence roots: they are `mine.zfs` binds
+(see the two-tier rule above) — e.g. the jellyfin dataset binds
+`/var/lib/jellyfin` and `/var/lib/media` from
+`/persist/apps/jellyfin/var/lib/{jellyfin,media}` without impermanence
+involvement.
 
 Nesting works without any coordination. Impermanence generates bare bind
 mounts (`type=none, options=bind, before=local-fs.target,
@@ -150,21 +173,24 @@ all repos, and a rename is not done until the grep comes back clean.
 
 ## Recipes
 
-Monolith dataset (structural, in the leaf's disko config when
-install-critical, otherwise in `mine.zfs.datasets` — dataset keys are
-**full dataset names including the pool**):
+Monolith root (system blanket; structural datasets belong in the disko
+config — dataset keys are **full dataset names including the pool**):
 
 ```nix
-mine.zfs.datasets."znix/persist/users/mvilladsen/monolith" = {
-  mount.path = "/persist/users/mvilladsen/monolith";
-  autoSnapshot.enable = true;      # sanoid policy once sanoid lands
+# lib/<host>-disk.nix (disco config, install-time creation)
+"persist/users/${user}/monolith" = {
+  type = "zfs_fs";
+  mountpoint = "/persist/users/${user}/monolith";
+  options = { "com.sun:auto-snapshot" = "true"; };
 };
+
+# impermanence root (core persistence module generates these per user)
 environment.persistence."/persist/users/mvilladsen/monolith".directories = [
   { directory = "/home/mvilladsen"; user = "mvilladsen"; group = "users"; mode = "0700"; }
 ];
 ```
 
-Per-app root (system service):
+Per-app root (system service, feature-adjacent, lazily created at switch):
 
 ```nix
 mine.zfs.datasets."znix/persist/apps/jellyfin" = {
@@ -172,25 +198,28 @@ mine.zfs.datasets."znix/persist/apps/jellyfin" = {
   mount.path = "/persist/apps/jellyfin";
   autoSnapshot.enable = true;
   sanoid.useTemplate = [ "standard" ];
+  binds = {
+    "/var/lib/jellyfin".user = "jellyfin";
+    "/var/lib/jellyfin".group = "jellyfin";
+    "/var/lib/media".user = "jellyfin";
+    "/var/lib/media".group = "jellyfin";
+  };
 };
-environment.persistence."/persist/apps/jellyfin".directories = [
-  { directory = "/var/lib/jellyfin"; user = "jellyfin"; group = "jellyfin"; }
-  { directory = "/var/lib/media"; user = "jellyfin"; group = "jellyfin"; }
-];
 ```
 
-Per-user app carve-out (mounts outside the home bind, bound into it):
+Per-user app carve-out (binds a home subpath to the dataset through the
+home bind):
 
 ```nix
 mine.zfs.datasets."znix/persist/users/mvilladsen/apps/steam" = {
   properties.recordsize = "1M";
   mount.path = "/persist/users/mvilladsen/apps/steam";
   autoSnapshot.enable = false;     # disposable
+  binds."/home/mvilladsen/.local/share/Steam" = {
+    user = "mvilladsen";
+    group = "users";
+  };
 };
-environment.persistence."/persist/users/mvilladsen/apps/steam".directories = [
-  { directory = "/home/mvilladsen/.local/share/Steam";
-    user = "mvilladsen"; group = "users"; }
-];
 ```
 
 ## Data movement conventions
