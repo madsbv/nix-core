@@ -121,10 +121,11 @@ or you delete the new dataset's content through the bind.
 ## Recipes
 
 Monolith dataset (structural, in the leaf's disko config when
-install-critical, otherwise in `mine.zfs.datasets`):
+install-critical, otherwise in `mine.zfs.datasets` — dataset keys are
+**full dataset names including the pool**):
 
 ```nix
-mine.zfs.datasets."persist/users/mvilladsen/monolith" = {
+mine.zfs.datasets."znix/persist/users/mvilladsen/monolith" = {
   mount.path = "/persist/users/mvilladsen/monolith";
   autoSnapshot.enable = true;      # sanoid policy once sanoid lands
 };
@@ -136,7 +137,7 @@ environment.persistence."/persist/users/mvilladsen/monolith".directories = [
 Per-app root (system service):
 
 ```nix
-mine.zfs.datasets."persist/apps/jellyfin" = {
+mine.zfs.datasets."znix/persist/apps/jellyfin" = {
   properties.recordsize = "1M";    # media
   mount.path = "/persist/apps/jellyfin";
   autoSnapshot.enable = true;
@@ -151,7 +152,7 @@ environment.persistence."/persist/apps/jellyfin".directories = [
 Per-user app carve-out (mounts outside the home bind, bound into it):
 
 ```nix
-mine.zfs.datasets."persist/users/mvilladsen/apps/steam" = {
+mine.zfs.datasets."znix/persist/users/mvilladsen/apps/steam" = {
   properties.recordsize = "1M";
   mount.path = "/persist/users/mvilladsen/apps/steam";
   autoSnapshot.enable = false;     # disposable

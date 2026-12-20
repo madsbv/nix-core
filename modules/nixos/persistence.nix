@@ -10,7 +10,7 @@
   config = {
     environment = {
       sessionVariables.NIX_INDEX_DATABASE = "/var/cache/nix-index/";
-      persistence."/nix/persist" = {
+      persistence."/persist/monolith" = {
         hideMounts = true;
         directories = [
           # Persist the canonical nixos config file location
