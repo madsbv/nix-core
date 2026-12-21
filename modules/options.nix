@@ -318,7 +318,7 @@ in
         };
         extraArgs = lib.mkOption {
           type = lib.types.singleLineStr;
-          default = "--keep-since 30d --keep 10";
+          default = "--keep-since 30d --keep 10 --keep-one";
           description = "Extra arguments passed to `nh clean`.";
         };
         startCalendarInterval = lib.mkOption {
